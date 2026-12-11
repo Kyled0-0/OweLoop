@@ -65,14 +65,22 @@ class ExportSharing {
     );
   }
 
-  /// Throws the first deletion error, after which a retry resumes the cleanup.
+  /// Attempts every file of this account, so a file that cannot be deleted
+  /// does not keep the others, then throws the first deletion error. A retry
+  /// resumes with the files that remain.
   Future<void> clearAccount(String account) async {
     final directory = await _directory(account);
-    if (await directory.exists()) {
-      for (final item in directory.listSync(followLinks: false)) {
-        if (item is File) await _deleteWithCopy(directory, item);
+    if (!await directory.exists()) return;
+    (Object, StackTrace)? failure;
+    for (final item in directory.listSync(followLinks: false)) {
+      if (item is! File) continue;
+      try {
+        await _deleteWithCopy(directory, item);
+      } catch (error, stackTrace) {
+        failure ??= (error, stackTrace);
       }
     }
+    if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
   }
 
   /// Deletes the plugin's copy before [file], one of this account's files, so

@@ -104,4 +104,222 @@ void main() {
     expect(calls, 0);
     expect(root.listSync(recursive: true).whereType<File>(), isEmpty);
   });
+  test('account cleanup completes when the account never exported', () async {
+    final service = ExportSharing(
+      currentAccountId: () => 'account-a',
+      temporaryDirectory: () async => root,
+      transport: (_) async => throw StateError('no share expected'),
+    );
+    await expectLater(service.clearAccount('account-a'), completes);
+    expect(root.listSync(), isEmpty);
+  });
+  group('account cleanup with a file that cannot be deleted', () {
+    final sep = Platform.pathSeparator;
+    String account(String id) => '${root.path}${sep}oweloop_exports$sep$id';
+    String copyOf(String name) => '${root.path}${sep}share_plus$sep$name';
+    File seed(String path) => File(path)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('private');
+    ExportSharing service() => ExportSharing(
+      currentAccountId: () => 'account-a',
+      temporaryDirectory: () async => root,
+      transport: (_) async => throw StateError('no share expected'),
+    );
+    const blocked = 'oweloop-a-1.csv';
+
+    // Listing order is unspecified, so the override fixes it. Visited first,
+    // the blocked file is what stopping at the first failure would get wrong;
+    // visited last, the cleanup must still report it.
+    for (final blockedLast in [false, true]) {
+      final order = blockedLast ? 'visited last' : 'visited first';
+      void expectOrder(_Cleanup overrides, List<String> names) {
+        expect(overrides.listed, hasLength(names.length));
+        expect(
+          blockedLast ? overrides.listed.last : overrides.listed.first,
+          blocked,
+          reason: 'the override fixes the order the cleanup visits',
+        );
+      }
+
+      test('still removes the account\'s other files and reports the '
+          'failure, blocked file $order', () async {
+        final names = [blocked, 'oweloop-a-2.csv', 'oweloop-a-3.pdf'];
+        for (final name in names) {
+          seed('${account('account-a')}$sep$name');
+          seed(copyOf(name));
+        }
+        final theirs = seed('${account('account-b')}${sep}oweloop-b-1.csv');
+        final theirCopy = seed(copyOf('oweloop-b-1.csv'));
+        final foreign = seed(copyOf('report.pdf'));
+        // The blocked file's plugin copy refuses deletion, which keeps it.
+        final overrides = _Cleanup(
+          account('account-a'),
+          '${account('account-a')}$sep$blocked',
+          blockedLast: blockedLast,
+          deniedCopy: copyOf(blocked),
+        );
+        await expectLater(
+          IOOverrides.runWithIOOverrides(
+            () => service().clearAccount('account-a'),
+            overrides,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expectOrder(overrides, names);
+        expect(overrides.denied, 1);
+        final left = Directory(account('account-a')).listSync();
+        expect(left.map((e) => e.uri.pathSegments.last), [blocked]);
+        for (final name in names.where((n) => n != blocked)) {
+          expect(File(copyOf(name)).existsSync(), isFalse, reason: name);
+        }
+        expect(File(copyOf(blocked)).existsSync(), isTrue);
+        expect(
+          (theirs.existsSync(), theirCopy.existsSync(), foreign.existsSync()),
+          (true, true, true),
+          reason: 'another account and foreign files are never touched',
+        );
+        // A retry once the obstruction is gone finishes the cleanup.
+        await service().clearAccount('account-a');
+        expect(Directory(account('account-a')).listSync(), isEmpty);
+        expect(File(copyOf(blocked)).existsSync(), isFalse);
+        expect((theirs.existsSync(), theirCopy.existsSync()), (true, true));
+      });
+
+      test('still removes the others when an account file itself fails, '
+          'blocked file $order', () async {
+        final names = [blocked, 'oweloop-a-2.csv', 'oweloop-a-3.csv'];
+        for (final name in names) {
+          seed('${account('account-a')}$sep$name');
+          seed(copyOf(name));
+        }
+        final theirs = seed('${account('account-b')}${sep}oweloop-b-1.csv');
+        // The blocked file refuses deletion after its plugin copy is gone.
+        final blockedPath = '${account('account-a')}$sep$blocked';
+        final overrides = _Cleanup(
+          account('account-a'),
+          blockedPath,
+          blockedLast: blockedLast,
+          denyAccountFile: true,
+        );
+        await expectLater(
+          IOOverrides.runWithIOOverrides(
+            () => service().clearAccount('account-a'),
+            overrides,
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        expectOrder(overrides, names);
+        expect(overrides.denied, 1);
+        final left = Directory(account('account-a')).listSync();
+        expect(left.map((e) => e.path), [blockedPath]);
+        for (final name in names) {
+          expect(File(copyOf(name)).existsSync(), isFalse, reason: name);
+        }
+        expect(theirs.existsSync(), isTrue, reason: 'another account is kept');
+        // A retry once the obstruction is gone finishes the cleanup.
+        await service().clearAccount('account-a');
+        expect(Directory(account('account-a')).listSync(), isEmpty);
+        expect(theirs.existsSync(), isTrue);
+      });
+    }
+  });
+}
+
+/// Lists the account directory at [directory] with the file at [blocked]
+/// first, or last when [blockedLast], and the rest by path, so the order the
+/// cleanup visits is fixed; [listed] records the names in that order. Deleting
+/// [deniedCopy] fails as denied, and with [denyAccountFile] so does deleting
+/// [blocked] itself. Everything else is real.
+final class _Cleanup extends IOOverrides {
+  _Cleanup(
+    this.directory,
+    this.blocked, {
+    required this.blockedLast,
+    this.deniedCopy,
+    this.denyAccountFile = false,
+  });
+  final String directory, blocked;
+  final String? deniedCopy;
+  final bool blockedLast, denyAccountFile;
+  final listed = <String>[];
+  int denied = 0;
+  @override
+  File createFile(String path) =>
+      path == deniedCopy ? _Denied(path, this) : super.createFile(path);
+  @override
+  Directory createDirectory(String path) => path == directory
+      ? _OrderedListing(super.createDirectory(path), this)
+      : super.createDirectory(path);
+}
+
+class _Denied implements File {
+  _Denied(this.path, this.overrides);
+  @override
+  final String path;
+  final _Cleanup overrides;
+  @override
+  Future<File> delete({bool recursive = false}) async {
+    overrides.denied++;
+    throw FileSystemException('Access is denied', path);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _OrderedListing implements Directory {
+  _OrderedListing(this.real, this.overrides);
+  final Directory real;
+  final _Cleanup overrides;
+  @override
+  String get path => real.path;
+  @override
+  Directory get parent => real.parent;
+  @override
+  Future<bool> exists() => real.exists();
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    final entities = real.listSync(
+      recursive: recursive,
+      followLinks: followLinks,
+    );
+    final rest = entities.where((e) => e.path != overrides.blocked).toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    final blocked = [
+      for (final entity in entities)
+        if (entity.path == overrides.blocked)
+          overrides.denyAccountFile
+              ? _DeniedAccountFile(entity as File, overrides)
+              : entity,
+    ];
+    final ordered = overrides.blockedLast
+        ? [...rest, ...blocked]
+        : [...blocked, ...rest];
+    overrides.listed.addAll(ordered.map((e) => e.uri.pathSegments.last));
+    return ordered;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _DeniedAccountFile implements File {
+  _DeniedAccountFile(this.real, this.overrides);
+  final File real;
+  final _Cleanup overrides;
+  @override
+  String get path => real.path;
+  @override
+  Uri get uri => real.uri;
+  @override
+  Future<File> delete({bool recursive = false}) async {
+    overrides.denied++;
+    throw FileSystemException('Access is denied', path);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
