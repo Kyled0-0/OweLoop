@@ -124,11 +124,21 @@ This debug probe exercises storage/domain actions; widget tests cover form actio
 `node --test scripts/native-checkpoint.test.mjs` deliberately withholds a marker
 to prove bounded timeout and sanitized failure output.
 
-`native-smoke.yml` runs on manual dispatch and pushes that change only the
-native-test/harness paths, recovery operations/draft review source, Kotlin,
-pubspec or migrations.
-Ordinary presentation/source changes do not trigger
-this heavier job. It uses a fresh local backend and API35 emulator on a pinned
+`native-smoke.yml` runs on manual dispatch. It also runs on pull requests, and on
+pushes to `master`, that change at least one of these:
+
+- `mobile/lib/**`, `mobile/integration_test/**` or `mobile/android/**`;
+- `mobile/.env.example`, or the pubspec, npm manifest or lock files;
+- `supabase/config.toml` or `supabase/migrations/**`;
+- the native scripts under `scripts/`, or the workflow file itself.
+
+Ordinary app source changes therefore start this heavier job. Changes only to
+documentation, unit/widget tests, pgTAP tests or Edge Functions do not. A push to
+another branch starts it only through a pull request; otherwise run it manually.
+A new push to a pull request cancels that pull request's older run. Pushes to
+`master`, manual runs and re-runs neither cancel other runs nor are cancelled by them.
+
+It uses a fresh local backend and API35 emulator on a pinned
 Ubuntu runner, then stops the backend. Executed results are recorded in Sprint III;
 adding this workflow does not itself establish a pass. It covers
 Android emulator process termination, not physical Keystore hardware, backup/

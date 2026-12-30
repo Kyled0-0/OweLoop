@@ -7,13 +7,16 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the older run of the same pull request or branch. Every
+# push to master and every re-run has its own group, so neither cancels a run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ (github.run_attempt == 1 && github.ref != 'refs/heads/master' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile
@@ -40,6 +43,7 @@ jobs:
         run: flutter test
   android-build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: mobile
@@ -49,6 +53,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          # The lock file is included so that a plugin upgrade saves a fresh cache.
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
+            mobile/pubspec.lock
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.2'

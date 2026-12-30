@@ -2,29 +2,58 @@ name: Native local integration
 
 on:
   workflow_dispatch:
-  push:
+  # Keep the two path lists identical.
+  pull_request:
     paths:
+      # Native tests and the scripts the job runs
       - 'mobile/integration_test/**'
+      - 'scripts/run-native-smoke.sh'
       - 'scripts/test-android-recovery.mjs'
       - 'scripts/native-checkpoint*'
       - 'scripts/start-local-ci.mjs'
-      - 'mobile/lib/core/operations/**'
-      - 'mobile/lib/features/authentication/presentation/authenticated_dialog.dart'
-      - 'mobile/lib/features/authentication/state/authentication_controller.dart'
-      - 'mobile/lib/features/expenses/data/expense_draft_store.dart'
-      - 'mobile/lib/features/expenses/domain/expense_draft_review.dart'
-      - 'mobile/lib/features/expenses/presentation/add_expense_screen.dart'
-      - 'mobile/lib/features/expenses/presentation/expense_schedules_screen.dart'
-      - 'mobile/lib/features/expenses/presentation/expense_templates_screen.dart'
-      - 'mobile/android/app/src/main/kotlin/**'
+      - '.github/workflows/native-smoke.yml'
+      # The native tests import nearly the whole app
+      - 'mobile/lib/**'
+      # Android build, dependencies and local backend
+      - 'mobile/android/**'
+      - 'mobile/.env.example'
       - 'mobile/pubspec.yaml'
       - 'mobile/pubspec.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'supabase/config.toml'
       - 'supabase/migrations/**'
+  # Branches are tested through their pull request, or by a manual run.
+  push:
+    branches: [master]
+    paths:
+      # Native tests and the scripts the job runs
+      - 'mobile/integration_test/**'
       - 'scripts/run-native-smoke.sh'
+      - 'scripts/test-android-recovery.mjs'
+      - 'scripts/native-checkpoint*'
+      - 'scripts/start-local-ci.mjs'
       - '.github/workflows/native-smoke.yml'
+      # The native tests import nearly the whole app
+      - 'mobile/lib/**'
+      # Android build, dependencies and local backend
+      - 'mobile/android/**'
+      - 'mobile/.env.example'
+      - 'mobile/pubspec.yaml'
+      - 'mobile/pubspec.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'supabase/config.toml'
+      - 'supabase/migrations/**'
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its older run. Every push to master,
+# manual run and re-run has its own group, so none of them cancels a run.
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.run_attempt == 1 && github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   android-local:
@@ -40,6 +69,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+          # The lock file is included so that a plugin upgrade saves a fresh cache.
+          cache-dependency-path: |
+            mobile/android/**/*.gradle*
+            mobile/android/gradle/wrapper/gradle-wrapper.properties
+            mobile/pubspec.lock
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.2'

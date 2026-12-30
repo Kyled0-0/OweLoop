@@ -145,9 +145,12 @@ It does not yet cover unsent draft restoration. The separate debug probe must
 never become the release target. See [native testing](native-recovery-testing.md)
 for contract/CI details and Bash commands for CI's normal backend on 55421.
 
-The native workflow runs on manual dispatch or changes to its harness paths; it
-uses API 35/local Supabase on Ubuntu. Ordinary source changes do not rerun that
-heavy workflow automatically. At the functional checkpoint the UI journey and
+The native workflow uses API 35/local Supabase on Ubuntu. It runs on manual
+dispatch, and on pull requests and pushes to `master` that change its paths, mainly
+app source, native tests, Android files, dependencies, migrations or the scripts
+it uses. A push to another branch without a pull request does not start it. See
+[CI and limits](native-recovery-testing.md#ci-and-limits). At the functional
+checkpoint the UI journey and
 all four process checkpoints passed; exact evidence is in the Sprint II report
 (removed; see `git show d248519:docs/SPRINT_II_REPORT.md`).
 The outgoing Windows host's Gradle loopback failure/no AVD remains a local build/

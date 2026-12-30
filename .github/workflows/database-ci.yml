@@ -19,8 +19,10 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the older run of the same pull request or branch. Every
+# push to master and every re-run has its own group, so neither cancels a run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ (github.run_attempt == 1 && github.ref != 'refs/heads/master' && github.ref) || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +40,7 @@ jobs:
         run: ./scripts/check-local.ps1 -SkipInstall -StorageAndFunctions
   database:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
