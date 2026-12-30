@@ -8,11 +8,20 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'pending_financial_operations.dart';
 import 'secure_storage_durability.dart';
 
-class SecureFinancialOperationStore implements FinancialOperationStore {
+class SecureFinancialOperationStore implements DeletedAccountOperationStore {
   SecureFinancialOperationStore(this.storage, {Future<void> Function()? flush})
     : flush = flush ?? flushSecureStorage;
   final FlutterSecureStorage storage;
   final Future<void> Function() flush;
+
+  /// How long clearing a deleted account waits for a save that reached the
+  /// device storage first. Shorter than the 20 s limit of the cleanup notice.
+  static const _saveLimit = Duration(seconds: 10);
+  final _deleted = <String>{};
+
+  /// Each account's latest save, answered by the device storage or not. The
+  /// account lock of [PendingFinancialOperations] allows one at a time.
+  final _saving = <String, Future<void>>{};
   String _key(String accountId) => 'oweloop.financial_operations.v1.$accountId';
 
   /// Only an absent record is an empty list. A record that cannot be read,
@@ -40,17 +49,45 @@ class SecureFinancialOperationStore implements FinancialOperationStore {
   }
 
   @override
+  void stopSaving(String accountId) => _deleted.add(accountId);
+
+  void _checkNotDeleted(String accountId) {
+    if (_deleted.contains(accountId)) {
+      throw const FinancialOperationException(
+        'This account was deleted. Its submissions are no longer saved on this device.',
+      );
+    }
+  }
+
+  /// Clearing an account ([operations] is empty) first waits for a save in
+  /// progress, so that save cannot land after it. If the save does not answer
+  /// in time the clearing fails, and the cleanup keeps its record to repeat it.
+  ///
+  /// A save checks for a deletion again once it is stored: the cleanup may
+  /// have cleared it by then, and a request that is not saved must not be sent.
+  @override
   Future<void> write(
     String accountId,
     List<PendingFinancialOperation> operations,
   ) async {
-    await storage.write(
+    final clearing = operations.isEmpty;
+    if (clearing) {
+      await _saving[accountId]
+          ?.then<void>((_) {}, onError: (Object _) {})
+          .timeout(_saveLimit);
+    } else {
+      _checkNotDeleted(accountId);
+    }
+    final written = storage.write(
       key: _key(accountId),
       value: jsonEncode(
         operations.map((operation) => operation.toJson()).toList(),
       ),
     );
+    if (!clearing) _saving[accountId] = written;
+    await written;
     await flush();
+    if (!clearing) _checkNotDeleted(accountId);
   }
 }
 

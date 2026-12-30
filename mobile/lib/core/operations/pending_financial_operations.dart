@@ -78,6 +78,23 @@ abstract interface class FinancialOperationStore {
   );
 }
 
+/// A store that stops saving for an account whose deletion the server
+/// confirmed, so a reply that lands after the cleanup restores nothing.
+abstract interface class DeletedAccountOperationStore
+    implements FinancialOperationStore {
+  /// For the life of this store, refuses every later save of [accountId]:
+  /// [write] with operations throws. Writing an empty list, which clears the
+  /// account, still works. Call only once the server confirmed the deletion;
+  /// a sign-out or an account switch must keep saving late outcomes.
+  ///
+  /// Only this object remembers it, so the cleanup and
+  /// [PendingFinancialOperations] must share one store. The app has one for
+  /// as long as its Dart code runs: `financialOperationStoreProvider` depends
+  /// on nothing, is never invalidated, and sits in the one container `main`
+  /// creates. A rebuilt provider would forget the deleted accounts.
+  void stopSaving(String accountId);
+}
+
 abstract interface class FinancialOperationTransport {
   Future<Map<String, dynamic>> submit(
     String type,

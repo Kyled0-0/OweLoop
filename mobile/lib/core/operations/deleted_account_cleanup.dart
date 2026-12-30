@@ -100,6 +100,10 @@ class DeletedAccountCleanup {
   }
 
   Future<bool> _run(String accountId) async {
+    // First, so that no late reply can save the account's requests again.
+    if (operations case final DeletedAccountOperationStore store) {
+      store.stopSaving(accountId);
+    }
     for (
       var running = _running[accountId];
       running != null;
